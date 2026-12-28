@@ -77,6 +77,19 @@ YuNet 低频定位人脸，OpenSeeFace 在 CPU 上周期性更新关键点。帧
 
 最后一项使用公开测试图片检查四种模型/后端组合，需要可用的 DirectML 设备。飞行模式不要求使用独立显卡。
 
+### 比较自己的录像
+
+以下示例里的 `录制目录` 和 `analysis-示例` 请换成实验室实际生成的文件夹名。使用新的结果目录，避免覆盖旧报告。
+
+```powershell
+$python = '.\.venv\Scripts\python.exe'
+$session = '.\sessions\录制目录'
+& $python filter_compare.py --source "$session\analysis-示例\osf-cpu\angles.csv" --out "$session\filters-01"
+& $python stability_compare.py --recording $session --out "$session\flight-01"
+```
+
+第一条比较独立滤波器，第二条从 `raw.avi` 和 `frames.csv` 重算完整飞行控制器，不需要先跑第一条。评估自定义动作时，用 `--help` 查看静止、运动和急停区间的参数。不要把没有回正的片尾当作静止样本。相对原始姿态的滞后不代表真实角度误差。
+
 ## 隐私与许可
 
 - 打开窗口不会自动采集。飞行模式不录制视频、不采集麦克风；端口、轴方向和滤波选择保存在本地 `flight-settings.json`。
