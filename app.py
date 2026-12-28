@@ -13,6 +13,7 @@ from pathlib import Path
 import cv2 as cv
 from PIL import Image, ImageTk
 
+from camera_picker import CameraPicker
 from recording import DATA, live, replay
 from benchmark import benchmark
 
@@ -25,7 +26,7 @@ FONT = 'Microsoft YaHei UI'
 class Window:
     def __init__(self, root):
         self.root = root
-        self.root.title('FoxSight · 狐瞳   /   PS3 Eye 头姿实验室')
+        self.root.title('FoxSight · 狐瞳   /   头姿实验室')
         self.root.configure(bg=BG)
         self.root.resizable(False, False)
         self.root.protocol('WM_DELETE_WINDOW', self.quit)
@@ -34,6 +35,7 @@ class Window:
         self.latest = None
         self.folder = self.output = self.mode = None
         self.closing = False
+        self.streams = {}
         self.draw = Event()
         self.draw.set()
         self.checked = tk.BooleanVar(value=True)
@@ -46,7 +48,17 @@ class Window:
         self.flight_btn = tk.Button(top, text='进入飞行模式  →', command=lambda: os.startfile(Path(__file__).with_name('Flight.cmd')),
                                     bg=PANEL, fg=ACCENT, relief='flat', bd=0, font=(FONT,-14), cursor='hand2')
         self.flight_btn.pack(side='right', padx=20)
-        self.label(top, 'PS3 EYE     640 × 480     3DOF', 13, MUTED).pack(side='right')
+        self.stream_label = self.label(top, '', 13, MUTED)
+        self.stream_label.pack(side='right')
+        toolbar = tk.Frame(root, bg=BG)
+        toolbar.pack(fill='x', padx=22, pady=(0,10))
+        self.label(toolbar, '摄像头', 14, MUTED).pack(side='left')
+        self.picker = CameraPicker(
+            toolbar, bg=BG, button_bg=PANEL, fg=FG, active_bg='#a9f4dc', active_fg=BG,
+            disabled_fg='#65768a', font=(FONT,-13), width=40, selected=None,
+            on_change=self.camera_changed)
+        self.picker.pack(side='left', fill='x', expand=True, padx=(8,0))
+        self.show_stream(self.picker.selected)
         body = tk.Frame(root, bg=BG)
         body.pack(padx=22)
         left = tk.Frame(body, bg=BG)
@@ -99,11 +111,25 @@ class Window:
     def label(parent, text, size, color, bold=False):
         return tk.Label(parent, bg=parent['bg'], text=text, fg=color, font=(FONT, -size, 'bold' if bold else 'normal'))
 
+    def show_stream(self, camera_id, summary=None):
+        if summary:
+            self.streams[camera_id] = summary
+        if camera_id == 'ps3eye':
+            summary = '640×480 · 60 FPS'
+        else:
+            summary = self.streams.get(camera_id, '分辨率与帧率开启后显示')
+        self.stream_label.config(text=f'{summary} · 3DOF')
+
+    def camera_changed(self, camera_id):
+        if self.mode is None:
+            self.show_stream(camera_id)
+
     def enable(self, *active):
         self.flight_btn.config(state='normal' if 'open' in active else 'disabled')
         for key, button in self.buttons.items():
             on = key in active
             button.config(state='normal' if on else 'disabled', bg=ACCENT if on and key in ('open','record','test') else PANEL)
+        self.picker.set_enabled('open' in active)
 
     def idle(self):
         self.mode = None
@@ -121,6 +147,7 @@ class Window:
     def open(self):
         self.locked = False
         self.commands = Queue()
+        self.active_camera = self.picker.selected or 'ps3eye'
         self.hint.config(text='准备模型与摄像头…')
         self.run('预览中', live, self.commands)
 
@@ -181,7 +208,8 @@ class Window:
         def worker():
             try:
                 if fn == live:
-                    fn(self, *args, self.cancel, self.draw)
+                    fn(self, *args, self.cancel, self.draw,
+                       camera_id=getattr(self, 'active_camera', None) or 'ps3eye')
                 else:
                     fn(self, *args, self.cancel)
             except Exception as exc:
@@ -207,6 +235,9 @@ class Window:
             if name in ('ready', 'retry', 'centered'):
                 self.enable('center', 'stop', 'record' if name == 'centered' else '')
                 self.note.config(text=value)
+            elif name == 'camera':
+                camera_id = getattr(self, 'active_camera', None) or self.picker.selected
+                self.show_stream(camera_id, value)
             elif name == 'progress':
                 self.hint.config(text=value)
             elif name == 'session':

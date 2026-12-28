@@ -1,5 +1,6 @@
 import csv
 import json
+import math
 from pathlib import Path
 from datetime import datetime
 from queue import Queue, Empty, Full
@@ -8,6 +9,7 @@ from time import perf_counter
 
 import cv2 as cv
 
+from camera_picker import stream_summary
 from smoothing import Filters
 from tracking import Tracker, angles, neutral, overlay, ROOT
 
@@ -24,14 +26,28 @@ def cue(t):
     return '已完成'
 
 
+def recording_fps(info):
+    """Measured source frame rate, falling back to 60 for old mock info dicts."""
+    value = info.get('fps') if isinstance(info, dict) else None
+    try:
+        fps = float(value)
+    except (TypeError, ValueError):
+        return 60.
+    return fps if math.isfinite(fps) and fps > 0 else 60.
+
+
 class Recording:
     def __init__(self, info, lock, center):
         DATA.mkdir(exist_ok=True)
         self.folder = DATA / datetime.now().strftime('%Y%m%d-%H%M%S-%f')
         self.folder.mkdir()
+        fps = recording_fps(info)
+        self.fps = fps
+        requested = info.get('requested_fps', 60) if isinstance(info, dict) else 60
         self.meta = dict(camera=info, settings=lock, center=center.tolist(), script=STEPS,
-                         timestamps='host perf_counter after frame read, seconds', requested_fps=60)
-        self.writer = cv.VideoWriter(str(self.folder / 'raw.avi'), cv.VideoWriter_fourcc(*'MJPG'), 60., (640, 480), False)
+                         timestamps='camera frame_time for ordinary cameras, host perf_counter after read for PS3 Eye, seconds',
+                         fps=fps, requested_fps=requested)
+        self.writer = cv.VideoWriter(str(self.folder / 'raw.avi'), cv.VideoWriter_fourcc(*'MJPG'), fps, (640, 480), False)
         if not self.writer.isOpened():
             raise OSError('无法创建灰度 MJPEG 文件，请检查磁盘和路径')
         self.file = (self.folder / 'frames.csv').open('w', newline='', encoding='utf8')
@@ -55,19 +71,26 @@ class Recording:
         (self.folder / 'session.json').write_text(json.dumps(self.meta, indent=2, ensure_ascii=False), encoding='utf8')
 
 
-def read_camera(output, stop, lock_request):
-    from camera import Camera
+def read_camera(output, stop, lock_request, camera_id='ps3eye'):
+    from cameras import open_camera
     cam = None
     try:
-        cam = Camera()
+        cam = open_camera(camera_id or 'ps3eye')
         lock, info = None, cam.info
+        next_info = 0.
         while not stop.is_set():
             if lock is None and lock_request.is_set():
-                # The preview has already run for two seconds; sample 12 more frames.
                 lock = cam.lock(warmup_seconds=0)
                 info = cam.info
+                next_info = 0.
             frame = cam.read()
-            t = perf_counter()
+            t = getattr(cam, 'frame_time', None)
+            if not isinstance(t, (int, float)):
+                t = perf_counter()
+            # Automatic exposure can change the source rate after warm-up.
+            if camera_id != 'ps3eye' and t >= next_info:
+                info = cam.info
+                next_info = t + 1.
             if frame.shape != (480, 640) or frame.dtype.name != 'uint8':
                 raise ValueError('摄像头没有返回 640×480 灰度帧')
             output.put_nowait((t, frame, info, lock))
@@ -85,14 +108,18 @@ def read_camera(output, stop, lock_request):
             cam.close()
 
 
-def live(ui, commands, stop, draw):
+def live(ui, commands, stop, draw, camera_id='ps3eye'):
+    camera_id = camera_id or 'ps3eye'
     tracker = Tracker()
     bank = Filters()
     frames, request = Queue(40), Event()
-    thread = Thread(target=read_camera, args=(frames, stop, request), daemon=True)
+    # Keep the 3-argument call shape used by older tests and test doubles.
+    args = (frames, stop, request) if camera_id == 'ps3eye' else (frames, stop, request, camera_id)
+    thread = Thread(target=read_camera, args=args, daemon=True)
     thread.start()
     rec = center = calibration = start = None
     shown = fps = count = 0
+    last_info = summary = None
     try:
         while not stop.is_set():
             try:
@@ -104,6 +131,12 @@ def live(ui, commands, stop, draw):
             if isinstance(item, Exception):
                 raise item
             t, gray, info, lock = item
+            if info is not last_info:
+                text = stream_summary(info)
+                if text and text != summary:
+                    ui.event('camera', text)
+                    summary = text
+                last_info = info
             if start is None:
                 start = timer = t
             count += 1

@@ -5,7 +5,9 @@ os.environ['OMP_NUM_THREADS'] = '1'
 
 import ctypes
 import json
+from pathlib import Path
 from queue import Queue, Empty
+import sys
 from threading import Event, Thread
 import tkinter as tk
 from tkinter import messagebox, ttk
@@ -13,27 +15,65 @@ from tkinter import messagebox, ttk
 import cv2 as cv
 from PIL import Image, ImageTk
 
+from camera_picker import CameraPicker, default_camera_id
 from flight import fly, DEFAULT_PORT, DEFAULT_SIGNS, DEFAULT_FILTER, FILTER_LABELS
 from hotkeys import Hotkeys
 from tracking import ROOT
 
 cv.setNumThreads(1)
 cv.ocl.setUseOpenCL(False)
-PREFS = ROOT / 'flight-settings.json'
+
+
+def settings_path():
+    """Writable settings: LocalAppData when packaged, project folder in source."""
+    if getattr(sys, 'frozen', False):
+        base = os.environ.get('LOCALAPPDATA') or str(Path.home() / 'AppData' / 'Local')
+        return Path(base) / 'FoxSight' / 'flight-settings.json'
+    return ROOT / 'flight-settings.json'
+
+
+def help_path():
+    """Flight.txt next to the packaged executable, or in the project folder."""
+    if getattr(sys, 'frozen', False):
+        return Path(sys.executable).with_name('Flight.txt')
+    return ROOT / 'Flight.txt'
+
+
+PREFS = settings_path()
 BG, PANEL, TEXT, MUTED, GREEN = '#0e151e', '#192735', '#e8f0fb', '#a1b7ca', '#68e4bf'
 FONT = 'Microsoft YaHei UI'
 
 
-def preferences():
-    defaults = dict(port=DEFAULT_PORT, signs=DEFAULT_SIGNS, name=DEFAULT_FILTER)
+def preferences(path=None):
+    path = PREFS if path is None else Path(path)
+    defaults = dict(port=DEFAULT_PORT, signs=DEFAULT_SIGNS, name=DEFAULT_FILTER, camera_id='ps3eye')
     try:
-        cfg = json.loads(PREFS.read_text(encoding='utf8'))
-        if (isinstance(cfg['port'], int) and 1 <= cfg['port'] <= 65535 and cfg['name'] in FILTER_LABELS
-                and len(cfg['signs']) == 3 and all(s in (-1,1) for s in cfg['signs'])):
-            return cfg
-    except (OSError, ValueError, TypeError, KeyError):
-        pass
-    return defaults
+        cfg = json.loads(path.read_text(encoding='utf8'))
+    except FileNotFoundError:
+        # New user: prefer the first ordinary camera when one is available.
+        defaults['camera_id'] = default_camera_id()
+        return defaults
+    except (OSError, ValueError, TypeError):
+        return dict(defaults)
+    try:
+        valid = (isinstance(cfg, dict)
+                 and isinstance(cfg['port'], int) and 1 <= cfg['port'] <= 65535
+                 and cfg['name'] in FILTER_LABELS
+                 and len(cfg['signs']) == 3 and all(s in (-1, 1) for s in cfg['signs']))
+    except (KeyError, TypeError):
+        valid = False
+    if not valid:
+        return dict(defaults)
+    camera_id = cfg.get('camera_id')
+    if not isinstance(camera_id, str) or not camera_id.strip():
+        # Old flight-settings.json without camera_id keeps the PS3 Eye default.
+        cfg['camera_id'] = 'ps3eye'
+    return cfg
+
+
+def save_preferences(cfg):
+    PREFS.parent.mkdir(parents=True, exist_ok=True)
+    PREFS.write_text(json.dumps(cfg, indent=2), encoding='utf8')
 
 
 class Cockpit:
@@ -48,6 +88,8 @@ class Cockpit:
         self.latest, self.keys = None, None
         self.events = Queue()
         self.preview = Event()
+        self.streams = {}
+        self.active_camera = None
         cfg = preferences()
         self.port = tk.StringVar(value=str(cfg['port']))
         self.signs = [tk.BooleanVar(value=s == -1) for s in cfg['signs']]
@@ -56,7 +98,18 @@ class Cockpit:
         header = tk.Frame(root, bg=BG)
         header.pack(fill='x', pady=(0,14))
         self.label(header, 'FoxSight · 狐瞳   /   飞行模式', 22, TEXT, True).pack(side='left')
-        self.label(header, 'PS3 EYE     /     2 DOF     /     CPU', 13).pack(side='right')
+        self.label(header, 'WINDOWS 摄像头     /     2 DOF     /     CPU', 13).pack(side='right')
+        toolbar = tk.Frame(root, bg=BG)
+        toolbar.pack(fill='x', pady=(0,10))
+        self.stream = self.label(toolbar, '', 13, MUTED)
+        self.stream.pack(side='right', padx=(12,0))
+        self.label(toolbar, '摄像头', 14).pack(side='left')
+        self.picker = CameraPicker(
+            toolbar, bg=BG, button_bg=PANEL, fg=TEXT, active_bg='#a9f4dc', active_fg=BG,
+            disabled_fg='#708497', font=(FONT,-13), width=40, selected=cfg['camera_id'],
+            on_change=self.camera_changed)
+        self.picker.pack(side='left', fill='x', expand=True, padx=(8,0))
+        self.show_stream(self.picker.selected or cfg['camera_id'])
         body = tk.Frame(root, bg=BG)
         body.pack()
         left = tk.Frame(body, bg=PANEL)
@@ -68,7 +121,7 @@ class Cockpit:
         self.guide = self.screen.create_text(240, 274, text='摄像头未开启', fill=MUTED, font=(FONT,-16), tags='guide')
         self.angles = self.label(left, '偏航  —       俯仰  —', 16, TEXT)
         self.angles.pack(pady=10)
-        right = tk.Frame(body, bg=BG, width=275, height=405)
+        right = tk.Frame(body, bg=BG, width=275, height=410)
         right.pack(side='left', padx=(18,0))
         right.pack_propagate(False)
         self.state = self.label(right, '待机', 19, GREEN, True)
@@ -95,7 +148,7 @@ class Cockpit:
             check.pack(side='left', padx=(6,0))
             self.checks.append(check)
         self.check(right, '预览画面  ·  最小化自动关闭预览', self.checked, self.visibility).pack(anchor='w', pady=(4,0))
-        self.help = self.button(right, '打开 opentrack 设置说明', lambda: os.startfile(ROOT/'Flight.txt'))
+        self.help = self.button(right, '打开 opentrack 设置说明', lambda: os.startfile(help_path()))
         self.note = self.label(root, '请先在 opentrack 选择 UDP 输入并关闭二次滤波。首次校准后才会发送姿态。', 14)
         self.note.configure(wraplength=768, height=2, anchor='w', justify='left')
         self.note.pack(fill='x', pady=(10,0))
@@ -122,6 +175,21 @@ class Cockpit:
         return tk.Checkbutton(parent, text=text, variable=var, command=command, bg=BG, fg=MUTED,
                               activebackground=BG, activeforeground=TEXT, selectcolor=PANEL, font=(FONT,-14))
 
+    def show_stream(self, camera_id, payload=None):
+        if payload:
+            self.streams[camera_id] = payload
+        if camera_id == 'ps3eye':
+            text = '640×480 · 60 FPS'
+        else:
+            text = self.streams.get(camera_id, '原始分辨率与帧率开启后显示')
+        self.stream.config(text=text)
+
+    def camera_changed(self, camera_id):
+        self.show_stream(camera_id)
+        if self.running:
+            return
+        self.change()
+
     def visibility(self, event=None):
         if event and event.widget is not self.root:
             return
@@ -139,7 +207,8 @@ class Cockpit:
         if not 1 <= port <= 65535:
             raise ValueError
         name = next(k for k, v in FILTER_LABELS.items() if v == self.name.get())
-        return dict(port=port, signs=[-1 if v.get() else 1 for v in self.signs], name=name)
+        return dict(port=port, signs=[-1 if v.get() else 1 for v in self.signs], name=name,
+                    camera_id=self.picker.selected or 'ps3eye')
 
     def change(self, event=None):
         try:
@@ -150,13 +219,14 @@ class Cockpit:
         if self.running:
             self.commands.put(cfg['name'])
         try:
-            PREFS.write_text(json.dumps(cfg, indent=2), encoding='utf8')
+            save_preferences(cfg)
         except OSError as exc:
             self.note.config(text='本次设置未保存：' + str(exc))
 
     def idle(self):
         self.running = False
         self.visibility()
+        self.picker.set_enabled(True)
         self.start_btn.config(text='开启摄像头', command=self.start, state='normal', bg=GREEN)
         self.center_btn.config(text='校准  ·  Ctrl+Alt+F8', state='disabled')
         self.pause_btn.config(text='暂停  ·  Ctrl+Alt+F9', state='disabled')
@@ -173,11 +243,13 @@ class Cockpit:
         except ValueError:
             messagebox.showerror('端口错误', '端口应为 1 至 65535 的整数。')
             return
+        self.active_camera = cfg['camera_id']
         self.change()
         self.commands, self.cancel = Queue(), Event()
         self.keys = Hotkeys(self.commands)
         self.running = True
         self.visibility()
+        self.picker.set_enabled(False)
         self.entry.config(state='disabled')
         for check in self.checks:
             check.config(state='disabled')
@@ -224,8 +296,11 @@ class Cockpit:
                 name, payload = self.events.get_nowait()
             except Empty:
                 break
-            if name == 'ready':
-                self.note.config(text='正视屏幕，按 Ctrl+Alt+F8 校准 2 秒。后续回中只需约半秒。')
+            if name in ('ready', 'stream'):
+                if self.active_camera not in (None, 'ps3eye') and isinstance(payload, str) and payload:
+                    self.show_stream(self.active_camera, payload)
+                if name == 'ready':
+                    self.note.config(text='正视屏幕，按 Ctrl+Alt+F8 校准 2 秒。后续回中只需约半秒。')
             elif name == 'state' and not self.cancel.is_set():
                 state, (ready, paused, notice), fps, packets, value = payload
                 self.state.config(text=state)
@@ -252,8 +327,12 @@ class Cockpit:
         self.root.after(40 if self.preview.is_set() else 180, self.poll)
 
 
-if __name__ == '__main__':
+def main():
     ctypes.windll.user32.SetProcessDPIAware()
     window = tk.Tk()
     Cockpit(window)
     window.mainloop()
+
+
+if __name__ == '__main__':
+    main()

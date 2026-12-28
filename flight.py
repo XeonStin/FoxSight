@@ -1,4 +1,4 @@
-"""PS3 Eye flight mode. Local-only yaw/pitch output, no video or frame queue."""
+"""Flight mode. Local-only yaw/pitch output, no video or frame queue."""
 import math
 import socket
 import struct
@@ -53,6 +53,15 @@ class PoseBuffer:
 
     def __init__(self):
         self.samples = deque(maxlen=4)
+        self.delay = self.wanted_delay = self.DELAY
+        self.last_tick = None
+
+    def set_rate(self, fps):
+        # Leave room for one real frame plus inference on slower webcams.
+        if fps > 0:
+            self.wanted_delay = min(.080, max(self.DELAY, 1. / fps + .007)) if fps < 50 else self.DELAY
+            if not self.samples:
+                self.delay = self.wanted_delay
 
     def add(self, t, value, reset=False):
         if reset or (self.samples and not 0 < t - self.samples[-1][0] <= .15):
@@ -60,7 +69,12 @@ class PoseBuffer:
         self.samples.append((t, value.copy()))
 
     def at(self, now):
-        target = now - self.DELAY
+        # Slew slowly so an exposure-driven FPS drop cannot rewind the view.
+        if self.last_tick is not None and self.delay != self.wanted_delay:
+            limit = .10 * max(0., now - self.last_tick)
+            self.delay += max(-limit, min(limit, self.wanted_delay - self.delay))
+        self.last_tick = now
+        target = now - self.delay
         while len(self.samples) > 1 and self.samples[1][0] <= target:
             self.samples.popleft()
         t, a = self.samples[0]
@@ -413,7 +427,10 @@ class FlightPose:
             self.total += 1
             if valid:
                 self.samples.append(rotation)
-            left = self.duration - (t - self.since)
+            elapsed = t - self.since
+            left = self.duration - elapsed
+            if left <= 0 and self.total < 10 and elapsed < 1.:
+                return self.value, '正视屏幕，等待更多画面…'
             if left > 0:
                 return (self.value if self.center is not None else None), f'正视屏幕，保持静止   {left:.1f} s'
             self.since = None
@@ -453,25 +470,26 @@ class FlightPose:
         return target, '跟踪中'
 
 
-def fly(ui, commands, stop, preview, port, signs, name):
-    from camera import Camera
+def fly(ui, commands, stop, preview, port, signs, name, camera_id='ps3eye'):
+    from cameras import open_camera
     tracker, control = Tracker('osf', 'cpu'), FlightPose(name)
     out = PacedOutput(port, signs)
     last_mode = None
     try:
-        with Camera() as camera:
+        with open_camera(camera_id) as camera:
             if stop.is_set():
                 return
             settings = camera.lock()
+            if camera_id != 'ps3eye':
+                out.buffer.set_rate(settings['fps'])
             ui.event('ready', settings['status'])
             shown = counter = count = 0
             notified = None
             fps = 0.
             timer = perf_counter()
             while not stop.is_set():
-                # Camera.read copies the newest shared-memory frame. No stale backlog.
                 gray = camera.read(timeout=1.)
-                t = perf_counter()
+                t = camera.frame_time if camera_id != 'ps3eye' else perf_counter()
                 while True:
                     try:
                         cmd = commands.get_nowait()
@@ -497,6 +515,10 @@ def fly(ui, commands, stop, preview, port, signs, name):
                 count += 1
                 if t - timer >= 1.:
                     fps, timer, count = count / (t - timer), t, 0
+                    if camera_id != 'ps3eye':
+                        with out.lock:
+                            out.buffer.set_rate(fps)
+                        ui.event('stream', camera.status())
                 if preview.is_set() and pose is not None and t - shown >= 1/20:
                     ui.frame(overlay(gray, pose, None if value is None else value[:2]))
                     shown = t

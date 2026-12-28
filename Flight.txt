@@ -1,9 +1,24 @@
 ﻿FoxSight · 狐瞳  |  DCS 飞行速查
 
-第一次安装
-  Windows 11 x64、PS3 Eye（视频接口 WinUSB）、opentrack 2026.1.0、
-  Python 3.11 x64（含 py 启动器和 Tcl/Tk）。解压整个项目后双击 Setup.cmd。
-  详细安装、诊断和实验室用法见 README.md。已有可用环境不必重装。
+第一次安装（便携版，推荐）
+  打开 https://github.com/XeonStin/FoxSight/releases/latest
+  下载 FoxSight-v0.2.0-Windows-x64.zip，完整解压到可写目录，双击 FoxSight.exe。
+  Windows x64 只打包飞行版；无需 Python、Setup.cmd 或下载模型。
+  opentrack 仍需另装，用于把 UDP 映射到游戏；只有 PS3 Eye 需要 opentrack 的
+  helper（ps3eye-subprocess.exe + libusb-1.0.dll）。普通内置/USB 相机不需要 helper。
+  详细使用说明：https://github.com/XeonStin/FoxSight#readme
+  opentrack 下载：https://github.com/opentrack/opentrack/releases
+
+选择相机
+  内置/USB 相机：在 FoxSight.exe 的摄像头下拉框选择，插拔后点“刷新”。列表按名称
+    通常分别列出 DirectShow 与 Media Foundation 采集方式，可手动选择；打不开或异常时
+    换另一种。不能保证所有设备。自动曝光沿用驱动，不套用 PS3 Eye 预设。
+    画面等比缩放后居中裁切为 640×480 灰度，不拉伸。目标 60 FPS，驱动较慢时回退到
+    实际帧率；低帧率下回中采样和 UDP 插值延时会相应延长。界面显示实际分辨率和帧率。
+  PS3 Eye：视频接口需为 WinUSB，并使用上述 opentrack helper；默认路径
+    %ProgramFiles(x86)%\opentrack\modules，可用 FACE_TRACKER_PS3EYE_HELPER 指定。
+  跟踪中锁定相机，停止后才能切换。便携版设置保存在
+  %LOCALAPPDATA%\FoxSight\flight-settings.json；源码仍用项目根目录 flight-settings.json。
 
 连接 opentrack
   1. 在 opentrack 配置菜单打开配置目录（通常是“文档\opentrack-2.3”）。
@@ -11,32 +26,41 @@
      如未显示，请重启 opentrack，再选 DCS-FoxSight.ini。已有可用 UDP 配置也可以继续用。
   2. Input 选 UDP over network，端口 4242；Output 选 freetrack 2.0 Enhanced；
      Filter 选 None 或留空。点击 Start。不要在 opentrack 中同时打开摄像头。
-  3. 双击 Flight.cmd，点“开启摄像头”。预热后正视屏幕，按 Ctrl+Alt+F8，静止约 2 秒。
-     显示“跟踪中”后才开始发送。每次开启都需要首次校准。
+  3. 双击 FoxSight.exe（源码为 Flight.cmd），选择相机并点“开启摄像头”。预热后
+     正视屏幕，按 Ctrl+Alt+F8，静止约 2 秒。显示“跟踪中”后才开始发送。每次开启都
+     需要首次校准。
   4. 查看 opentrack 的 Raw tracker data 和 Game data。向右转头应为正偏航，低头应为
      正俯仰。位置和滚转恒零。方向相反时先停止 FoxSight，再只反转对应的轴。
   5. 保持跟踪，进入 DCS 座舱。先在地面检查方向和幅度。最小化 FoxSight 可关闭预览
      绘制，跟踪和输出继续运行。飞行时不用开启 Start.cmd 实验室。
 
 飞行中
-  Ctrl+Alt+F8   正视屏幕回中（约 0.45 秒）。失败保留原零位；暂停时请先恢复。
+  Ctrl+Alt+F8   60 FPS 时回中约 0.45 秒，低帧率会相应延长；失败保留原零位，
+                暂停时请先恢复。
   Ctrl+Alt+F9   暂停 / 恢复。暂停保持视角，摄像头仍在读取。快捷键冲突时用窗口按钮。
   停止并释放相机  结束采集和发送，正常停止时发送归零包。
 
   短暂失跟先保持约 0.30 秒，再用约 0.65 秒回中。恢复时约 0.15 秒过渡。
-  默认 One Euro · 平衡。可以在飞行窗口切换其他滤波器，选择保存在 flight-settings.json。
+  默认 One Euro · 平衡。可以在飞行窗口切换其他滤波器，选择保存在上述设置文件。
   七档均有斜向联合启停、横转时的俯仰保护和急停保持。非常缓慢的微调可能被削弱。
   这些保护不改变零位，也不是自动滤波调参。视角偏离正中时请手动回中。
 
 常见问题
-  无画面：确认没有其他软件占用相机，检查 opentrack 的 modules 目录是否有
-           ps3eye-subprocess.exe 和 libusb-1.0.dll。此版本不支持普通 USB 摄像头。
+  相机列表为空/无画面：检查 Windows 相机隐私权限，关闭占用程序，点“刷新”；
+             手动改选 DirectShow 或 Media Foundation 后再试。不能保证所有设备。
+  PS3 报找不到 helper：确认已装 opentrack 且 modules 中有 ps3eye-subprocess.exe 和
+             libusb-1.0.dll；或设置 FACE_TRACKER_PS3EYE_HELPER 后从同一窗口启动。
   校准失败：改善正面照明，避开眼镜反光，确保脸部在画面中央，保持静止后再试。
+            普通相机曝光由驱动决定；PS3 Eye 预热后使用固定曝光/增益预设。
   已发但不动：“已发”不是接收确认。检查 opentrack 是否 Start、两端端口是否相同。
              无需路由器转发或公网开放。若只有 DCS 不动，保持跟踪再重启游戏。
   视角太灵敏：调整 opentrack 的 Mapping 曲线，不要叠加第二层滤波。示例偏航
              15°→39°、45°→180°，俯仰 15°→36°、30°→90°。
   程序异常退出：opentrack 可能保持最后视角，可先点 Stop，再重新启动跟踪。
+  帧率偏低：界面显示的是实际采集帧率。目标 60 FPS，驱动较慢时会回退；低帧率下
+             回中和插值延时都会延长。可最小化窗口并关闭其他高占用程序。
 
-  窗口约 60 FPS 是相机处理速率；120 Hz 是带约 23 ms 缓冲的本机 UDP 插值输出目标。
-  飞行模式不录制视频。只有在实验室主动开始录制后才会在 sessions 目录保存原片。
+  窗口显示实际处理帧率（目标 60 FPS）；120 Hz 是带插值缓冲的本机 UDP 输出目标，
+  60 FPS 时缓冲约 23 ms，低帧率时随实际帧间隔延长。
+  飞行模式不录制视频。只有源码提供的实验室（Start.cmd）主动开始录制后，才会在
+  sessions 目录保存原片；旧录制仅代表 PS3 Eye 数据，不代表通用相机或便携包。

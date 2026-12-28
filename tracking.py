@@ -53,7 +53,9 @@ class Tracker:
     def __init__(self, model='osf', device='cpu'):
         from landmarks import Landmarks
         self.landmarker = Landmarks(model, device)
-        self.detector = cv.FaceDetectorYN.create(str(ROOT / 'detector/yunet/face.onnx'), '', (320, 240), .68)
+        # OpenCV's Windows filename overload cannot read some Unicode ZIP paths.
+        weights = np.fromfile(ROOT / 'detector/yunet/face.onnx', np.uint8)
+        self.detector = cv.FaceDetectorYN.create('onnx', weights, np.empty(0, np.uint8), (320, 240), .68)
         self.last_detect = self.last_model = self.last_frame = -np.inf
         self.prev = self.pts = self.box = self.guess = None
         self.quality = 0.
