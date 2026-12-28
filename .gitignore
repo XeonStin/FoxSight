@@ -1,0 +1,31 @@
+# Local runtime and tools
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.vscode/
+.idea/
+.zcode/
+.env
+.env.*
+*.log
+build/
+dist/
+
+# Personal capture, motion data and settings
+sessions/
+flight-settings.json
+*.ini
+!DCS-FoxSight.ini
+*.avi
+*.mov
+*.mkv
+*.mp4
+*.webm
+*.npy
+*.npz
+*.csv
+angles.png
+session.json
+report.json
+report.txt

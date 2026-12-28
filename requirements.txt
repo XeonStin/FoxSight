@@ -1,0 +1,6 @@
+numpy==1.26.4
+opencv-python==4.11.0.86
+onnxruntime-directml==1.22.0
+pillow==11.3.0
+psutil==7.0.0
+nvidia-ml-py==12.575.51

@@ -1,0 +1,42 @@
+﻿FoxSight · 狐瞳  |  DCS 飞行速查
+
+第一次安装
+  Windows 11 x64、PS3 Eye（视频接口 WinUSB）、opentrack 2026.1.0、
+  Python 3.11 x64（含 py 启动器和 Tcl/Tk）。解压整个项目后双击 Setup.cmd。
+  详细安装、诊断和实验室用法见 README.md。已有可用环境不必重装。
+
+连接 opentrack
+  1. 在 opentrack 配置菜单打开配置目录（通常是“文档\opentrack-2.3”）。
+     将项目自带的 DCS-FoxSight.ini 复制进去。不要替换同名个人配置。
+     如未显示，请重启 opentrack，再选 DCS-FoxSight.ini。已有可用 UDP 配置也可以继续用。
+  2. Input 选 UDP over network，端口 4242；Output 选 freetrack 2.0 Enhanced；
+     Filter 选 None 或留空。点击 Start。不要在 opentrack 中同时打开摄像头。
+  3. 双击 Flight.cmd，点“开启摄像头”。预热后正视屏幕，按 Ctrl+Alt+F8，静止约 2 秒。
+     显示“跟踪中”后才开始发送。每次开启都需要首次校准。
+  4. 查看 opentrack 的 Raw tracker data 和 Game data。向右转头应为正偏航，低头应为
+     正俯仰。位置和滚转恒零。方向相反时先停止 FoxSight，再只反转对应的轴。
+  5. 保持跟踪，进入 DCS 座舱。先在地面检查方向和幅度。最小化 FoxSight 可关闭预览
+     绘制，跟踪和输出继续运行。飞行时不用开启 Start.cmd 实验室。
+
+飞行中
+  Ctrl+Alt+F8   正视屏幕回中（约 0.45 秒）。失败保留原零位；暂停时请先恢复。
+  Ctrl+Alt+F9   暂停 / 恢复。暂停保持视角，摄像头仍在读取。快捷键冲突时用窗口按钮。
+  停止并释放相机  结束采集和发送，正常停止时发送归零包。
+
+  短暂失跟先保持约 0.30 秒，再用约 0.65 秒回中。恢复时约 0.15 秒过渡。
+  默认 One Euro · 平衡。可以在飞行窗口切换其他滤波器，选择保存在 flight-settings.json。
+  七档均有斜向联合启停、横转时的俯仰保护和急停保持。非常缓慢的微调可能被削弱。
+  这些保护不改变零位，也不是自动滤波调参。视角偏离正中时请手动回中。
+
+常见问题
+  无画面：确认没有其他软件占用相机，检查 opentrack 的 modules 目录是否有
+           ps3eye-subprocess.exe 和 libusb-1.0.dll。此版本不支持普通 USB 摄像头。
+  校准失败：改善正面照明，避开眼镜反光，确保脸部在画面中央，保持静止后再试。
+  已发但不动：“已发”不是接收确认。检查 opentrack 是否 Start、两端端口是否相同。
+             无需路由器转发或公网开放。若只有 DCS 不动，保持跟踪再重启游戏。
+  视角太灵敏：调整 opentrack 的 Mapping 曲线，不要叠加第二层滤波。示例偏航
+             15°→39°、45°→180°，俯仰 15°→36°、30°→90°。
+  程序异常退出：opentrack 可能保持最后视角，可先点 Stop，再重新启动跟踪。
+
+  窗口约 60 FPS 是相机处理速率；120 Hz 是带约 23 ms 缓冲的本机 UDP 插值输出目标。
+  飞行模式不录制视频。只有在实验室主动开始录制后才会在 sessions 目录保存原片。

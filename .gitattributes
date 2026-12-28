@@ -1,0 +1,9 @@
+* text=auto
+# Store CRLF in Git as well as on disk, including GitHub source ZIPs.
+*.cmd -text whitespace=cr-at-eol
+*.py text eol=lf
+*.onnx binary
+*.png binary
+# Keep upstream license bytes identical for offline digest checks.
+models/licenses/* -text
+detector/license/LICENSE -text
