@@ -6,9 +6,19 @@
 
 只跟踪头部，不跟踪眼球。飞行模式不输出滚转或平移，不能用身体前倾来放大仪表。
 
+## FoxSight 有什么不同
+
+- **常见摄像头即用**：普通内置 / USB 相机无需帽夹、反光贴或红外灯；PS3 Eye 也提供专用采集路径。
+- **为飞行调校的滤波**：七档可选，默认 One Euro；让慢速微调更稳、快速转头仍能跟手，并包含斜向运动协同、快速横转时的俯仰保护和急停保持。
+- **有依据的个性化校准**：可选向导采集静止、慢转、斜向、急停和点头动作；回放比较抖动、响应与幅度。只有结果达到改进门槛才建议应用，并按相机保存个人预设；不做也能直接使用默认 One Euro。
+- **面向飞行、低负担**：只输出偏航与俯仰；一键正视校准。CPU 本地识别，无云端视频上传；相机处理与 120 Hz 目标 UDP 输出分别显示。
+- **本机先试再进游戏**：内置可交互头瞄测试座舱，无需打开 DCS；opentrack 提供真实界面逐步图解。
+
+![FoxSight 飞行主界面，显示相机、跟踪控制、输出状态与头瞄测试入口](assets/foxsight-main.png)
+
 ## 下载便携版（推荐）
 
-1. 打开 [GitHub Releases](https://github.com/XeonStin/FoxSight/releases/latest)，下载 **`FoxSight-v0.3.0-Windows-x64.zip`**。
+1. 下载 [**FoxSight-v0.3.1-Windows-x64.zip**](https://github.com/XeonStin/FoxSight/releases/download/v0.3.1/FoxSight-v0.3.1-Windows-x64.zip)，或查看 [GitHub Releases](https://github.com/XeonStin/FoxSight/releases/latest)。
 2. 完整解压到可写目录，例如 `C:\FoxSight`，不要在压缩包里直接运行。
 3. 双击 **`FoxSight.exe`**。Windows x64 只打包飞行版，已包含 CPU 推理运行库、模型和必要组件；**无需安装 Python，无需运行 `Setup.cmd`，也无需下载模型**。
 
@@ -18,21 +28,47 @@
 
 ## 第一次进入座舱
 
-1. **安装 [opentrack](https://github.com/opentrack/opentrack/releases)。** 已验证 2026.1.0。在配置菜单打开配置目录（通常为“文档\opentrack-2.3”），把 [DCS-FoxSight.ini](DCS-FoxSight.ini) **复制**进去。如果已有同名自定义配置，不要覆盖；列表未刷新时重开 opentrack。若使用 PS3 Eye，还要按 [camera.md](camera.md) 准备 WinUSB 视频接口和 opentrack `modules` 下的相机助手。
-2. **打开 `FoxSight.exe`，选择摄像头。** 在摄像头下拉框选择要用的设备；插拔后点 **刷新**。设备通常会按 **DirectShow** 和 **Media Foundation** 两种采集方式分别列出，直接选择所需条目；一种方式打不开或异常时改选另一种。已保存的设备未连接时会标为“（未连接）”，不会擅自切换。选择会自动记住。跟踪时也可在主窗口直接切换相机。
-3. **点击“开启摄像头”。** 界面会显示实际分辨率和帧率。预热完成后，以平时的坐姿正视屏幕，按 **Ctrl+Alt+F8**，保持静止约两秒。每次开启都要校准；显示“跟踪中”才会发送数据。
-4. **在 opentrack 核对。** 选中 `DCS-FoxSight.ini`，核对下表，点击 opentrack 的 **Start**。查看 **Raw tracker data** 和 **Game data**：头向右转时偏航为正，低头时俯仰为正。若方向相反，先停止 FoxSight，再切换相应轴的反向开关，勿在两边同时反转。
-5. **进入 DCS 座舱。** 保持跟踪，在地面确认视角。**最小化 FoxSight** 可停止绘制预览，跟踪和输出继续运行。日常飞行不需要开实验室。
+**新手引导**：首次使用自动展开，已有设置的用户可点右上角 **新手引导** 重看。跟着大字提示和黄色框操作即可：相机预热成功、首次校准成功、打开或调出头瞄测试窗后，引导会自动翻到下一页。最后一步连接 opentrack 可选；只想看本地预览，直接点 **完成** 即可。
 
-| opentrack 设置 | 推荐值 |
-| --- | --- |
-| Input | UDP over network，端口 `4242`，附加旋转为 0 |
-| Output | freetrack 2.0 Enhanced |
-| Filter | None 或留空，避免再次滤波 |
-| 轴来源 | Yaw → Yaw、Pitch → Pitch；Roll、X、Y、Z 禁用 |
-| 自动居中 | 关闭启动时居中，使用 FoxSight 回中 |
+随时可手动翻页，点 **跳过** 或 **完成** 后不再自动展开。引导本身不会开启相机、发送 UDP 或中断跟踪。
 
-示例映射将 15° 真实偏航放大到约 39°，45° 放大到 180°；15° 俯仰对应约 36°，30° 对应 90°。这是**曲线设定**，不是跟踪范围保证。看仪表时过于灵敏就降低 Mapping 曲线靠近中心部分的斜率；转头看不到身后则调整外段。已有可用的 UDP 配置可以继续使用。
+1. **选择相机**。找不到设备时点 **刷新**。使用 PS3 Eye 请先看[相机适配](camera.md)。
+2. **个性化校准（可选）**。待机时点右侧 **个性化校准 / 预设…**。也可以直接使用默认 One Euro。
+3. **开启摄像头**。预热后正视屏幕，按 **Ctrl+Alt+F8**，静止约 2 秒。每次开启都要校准正前方，显示「跟踪中」后才发送姿态。
+
+### opentrack 设置图解
+
+安装 [opentrack](https://github.com/opentrack/opentrack/releases)。以下截图来自 **2026.1.0 中文版**，红框标出操作位置。在 FoxSight 主窗口点 **打开 opentrack 设置图解**，也可以离线查看。
+
+1. 点 **配置文件 → 打开配置目录**，把 FoxSight 程序目录里的 [DCS-FoxSight.ini](DCS-FoxSight.ini) 复制进去。不要覆盖同名个人配置。
+
+   ![opentrack 配置文件菜单](assets/opentrack/01-folder.png)
+
+2. 重新打开 opentrack（如果列表未刷新），在配置文件列表选中 **DCS-FoxSight.ini**。
+
+   ![选择 DCS-FoxSight 配置](assets/opentrack/02-profile.png)
+
+3. Input 选择 **UDP over network**，点右侧小锤子进入设置。
+
+   ![选择 UDP 输入并打开设置](assets/opentrack/03-input.png)
+
+4. 端口设为 **4242**，附加偏航、俯仰和滚转都保持 **0**，点击 OK。
+
+   ![检查 UDP 端口与附加旋转](assets/opentrack/04-port.png)
+
+5. Output 使用 **freetrack 2.0 Enhanced**；Filter 留空（None），避免重复滤波。
+
+   ![检查输出协议与滤波器](assets/opentrack/05-output.png)
+
+6. 保持 FoxSight 已跟踪，点击 **Start**。连接数据只发往本机 `127.0.0.1:4242`。
+
+   ![启动 opentrack 接收](assets/opentrack/06-start.png)
+
+7. 转头核对 **跟踪原始数据** 和 **游戏接收数据** 都随头部变化。单看静止截图的零值不能证明已连接；右转偏航、低头俯仰应为正。位置与滚转恒为 0。方向相反时先停止 FoxSight，再改对应反向，勿两边同时反转。
+
+   ![检查 Raw tracker data 与 Game data](assets/opentrack/07-check.png)
+
+只看本地模拟座舱不必启动 opentrack 接收。连接成功并核对方向后再进入 DCS。更多快捷键和故障处理见 [飞行速查](Flight.txt)。
 
 ## 相机与采集
 

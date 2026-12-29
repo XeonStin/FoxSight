@@ -24,6 +24,7 @@ from hotkeys import Hotkeys
 from presets import atomic_json, load_device, save_device
 from smoothing import Tuning, DEFAULT_TUNING
 from tracking import ROOT
+from opentrack_guide import GuideWindow
 import headview
 import wizard
 
@@ -46,8 +47,27 @@ def help_path():
     return ROOT / 'Flight.txt'
 
 
+def onboarding_path():
+    return PREFS.with_name('onboarding.json')
+
+
+def should_show_onboarding():
+    try:
+        return not PREFS.exists() and not onboarding_path().exists()
+    except OSError:
+        return False
+
+
+def mark_onboarding_seen():
+    try:
+        atomic_json(onboarding_path(), {'seen': True})
+    except (OSError, ValueError):
+        pass
+
+
 PREFS = settings_path()
 BG, PANEL, TEXT, MUTED, GREEN = '#0e151e', '#192735', '#e8f0fb', '#a1b7ca', '#68e4bf'
+GUIDE = '#ffcf56'
 FONT = 'Microsoft YaHei UI'
 OUTPUT_WINDOW = 2.0
 OUTPUT_STALE = 1.5
@@ -130,6 +150,7 @@ class Cockpit:
         self.preset_window = None
         self.headview_active = False
         self.headview_window = None
+        self.guide_window = None
         self.active_tuning = DEFAULT_TUNING
         self.temporary_disabled = set()
         self.latest, self.latest_pose = None, None
@@ -149,6 +170,10 @@ class Cockpit:
         self.fps = 0.0
         self.state_text = '待机'
         self.recenter_prompt = False
+        self.onboarding_step = 0
+        self.onboarding_visible = False
+        self.onboarding_targets = ()
+        self.camera_ready = self.has_center = False
         self._preset_camera = None
         self._preset_profile = None
         self._preset_enabled = False
@@ -161,17 +186,20 @@ class Cockpit:
         header = tk.Frame(root, bg=BG)
         header.pack(fill='x', pady=(0,14))
         self.label(header, 'FoxSight · 狐瞳   /   飞行模式', 22, TEXT, True).pack(side='left')
+        self.button(header, '新手引导', self.show_onboarding).pack(side='right', padx=(8,0))
         self.label(header, 'WINDOWS 摄像头     /     2 DOF     /     CPU', 13).pack(side='right')
         toolbar = tk.Frame(root, bg=BG)
         toolbar.pack(fill='x', pady=(0,10))
         self.stream = self.label(toolbar, '', 13, MUTED)
         self.stream.pack(side='right', padx=(12,0))
         self.label(toolbar, '摄像头', 14).pack(side='left')
+        picker_frame = tk.Frame(toolbar, bg=BG, padx=3, pady=3)
+        picker_frame.pack(side='left', fill='x', expand=True, padx=(8,0))
         self.picker = CameraPicker(
-            toolbar, bg=BG, button_bg=PANEL, fg=TEXT, active_bg='#a9f4dc', active_fg=BG,
+            picker_frame, bg=BG, button_bg=PANEL, fg=TEXT, active_bg='#a9f4dc', active_fg=BG,
             disabled_fg='#708497', font=(FONT,-13), width=40, selected=cfg['camera_id'],
             on_change=self.camera_changed)
-        self.picker.pack(side='left', fill='x', expand=True, padx=(8,0))
+        self.picker.pack(fill='x')
         self.show_stream(self.picker.selected or cfg['camera_id'])
         body = tk.Frame(root, bg=BG)
         body.pack()
@@ -191,10 +219,10 @@ class Cockpit:
         self.state.pack(anchor='w')
         self.rate = self.label(right, '— FPS    ·    尚未发送', 14)
         self.rate.pack(anchor='w', pady=(0,8))
-        self.start_btn = self.button(right, '开启摄像头', self.start, True)
-        self.center_btn = self.button(right, '校准  ·  Ctrl+Alt+F8', lambda: self.commands.put('center'))
+        self.start_btn = self._guided_button(right, '开启摄像头', self.start, True)
+        self.center_btn = self._guided_button(right, '校准  ·  Ctrl+Alt+F8', lambda: self.commands.put('center'))
         self.pause_btn = self.button(right, '暂停  ·  Ctrl+Alt+F9', lambda: self.commands.put('pause'))
-        self.headview_btn = self.button(right, '头瞄测试  ·  独立窗口', self.open_headview)
+        self.headview_btn = self._guided_button(right, '头瞄测试  ·  独立窗口', self.open_headview)
         preset = tk.Frame(right, bg=BG)
         preset.pack(fill='x', pady=(9,0))
         self.preset_state = self.label(preset, '个人预设：尚未保存', 13, MUTED, True)
@@ -230,7 +258,24 @@ class Cockpit:
             check.pack(side='left', padx=(6,0))
             self.checks.append(check)
         self.check(right, '预览画面  ·  最小化自动关闭预览', self.checked, self.visibility).pack(anchor='w', pady=(4,0))
-        self.help = self.button(right, '打开 opentrack 设置说明', lambda: os.startfile(help_path()))
+        self.help = self._guided_button(right, '打开 opentrack 设置图解', self.open_opentrack_guide)
+        self.onboarding = tk.Frame(root, bg=PANEL, padx=12, pady=8)
+        intro = tk.Frame(self.onboarding, bg=PANEL)
+        intro.pack(fill='x')
+        self.onboarding_progress = self.label(intro, '', 15, GUIDE, True)
+        self.onboarding_progress.pack(side='left')
+        self.onboarding_title = self.label(intro, '', 20, TEXT, True)
+        self.onboarding_title.pack(side='left', padx=(12,0))
+        self.onboarding_next_btn = self.button(intro, '下一步', self.onboarding_forward, True)
+        self.onboarding_next_btn.pack(side='right', pady=0)
+        self.onboarding_next_btn.config(width=6)
+        self.onboarding_prev = self.button(intro, '上一步', self.onboarding_previous)
+        self.onboarding_prev.pack(side='right', padx=8, pady=0)
+        self.onboarding_skip = self.button(intro, '跳过', self.finish_onboarding)
+        self.onboarding_skip.pack(side='right', pady=0)
+        self.onboarding_body = self.label(self.onboarding, '', 17, TEXT)
+        self.onboarding_body.config(height=2, anchor='w', justify='left', wraplength=740)
+        self.onboarding_body.pack(fill='x', pady=(4,0))
         self.note = self.label(root, '请先在 opentrack 选择 UDP 输入并关闭二次滤波。首次校准后才会发送姿态。', 14)
         self.note.configure(wraplength=768, height=2, anchor='w', justify='left')
         self.note.pack(fill='x', pady=(10,0))
@@ -239,6 +284,84 @@ class Cockpit:
         self.idle()
         self.after_id = None
         self.after_id = root.after(35, self.poll)
+
+    ONBOARDING_STEPS = (
+        ('选择相机', '在黄色框内选好相机，点击“开启摄像头”。找不到设备时点“刷新”。\n想自定义滤波？开启前在待机状态点右侧“个性化校准 / 预设…”；完全可选。'),
+        ('正视与校准', '按平时的坐姿正视屏幕，点击“校准”或按 Ctrl+Alt+F8，保持静止约 2 秒。\n首次校准成功后自动进入下一步。无需先做“个性化校准”。'),
+        ('检查头瞄', '点击“头瞄测试”，左右转头、抬头和低头，检查视角方向。\nCtrl+Alt+F8 回中，Ctrl+Alt+F9 暂停或恢复。关闭测试窗不会停止跟踪。'),
+        ('连接游戏（可选）', '点击“打开 opentrack 设置图解”，跟随截图逐项检查配置和数据。\n只想本地预览？不用启动接收，直接点“完成”。'),
+    )
+
+    def show_onboarding(self):
+        self.onboarding_step = 0
+        self.onboarding_visible = True
+        self._render_onboarding()
+        self.onboarding.pack(fill='x', pady=(10,0), before=self.note)
+
+    def _onboarding_completed(self, step):
+        if self.onboarding_visible and self.onboarding_step == step and not self.closing:
+            self.onboarding_forward()
+
+    def _render_onboarding(self):
+        index = self.onboarding_step
+        title, body = self.ONBOARDING_STEPS[index]
+        self.onboarding_progress.config(text=f'新手引导  {index + 1} / {len(self.ONBOARDING_STEPS)}')
+        self.onboarding_title.config(text=title)
+        if index == 0 and self.running:
+            if self.camera_ready:
+                body = ('相机已开启，无需再次开启。可在黄色框内切换相机，切换后需要重新校准。\n'
+                        '如果只是重看引导，点“下一步”即可。')
+            else:
+                body = '正在等待相机预热，成功后会自动进入校准。\n请保持平时的坐姿，正视屏幕。'
+        elif index == 1 and self.has_center:
+            body = ('本次跟踪已校准，点“下一步”继续。\n'
+                    '如需重新回中，正视屏幕，点击“回中”或按 Ctrl+Alt+F8。')
+        self.onboarding_body.config(text=body)
+        self.onboarding_prev.config(state='normal' if index else 'disabled')
+        self.onboarding_next_btn.config(text='完成' if index == len(self.ONBOARDING_STEPS) - 1 else '下一步')
+        self._highlight_onboarding_target(index)
+
+    def _highlight_onboarding_target(self, index):
+        self._clear_onboarding_hint()
+        self.onboarding_targets = (
+            (self.picker,) if self.running else (self.picker, self.start_btn),
+            (self.center_btn,),
+            (self.headview_btn,),
+            (self.help,),
+        )[index]
+        for target in self.onboarding_targets:
+            target.master.configure(bg=GUIDE)
+
+    def _clear_onboarding_hint(self):
+        for target in self.onboarding_targets:
+            target.master.configure(bg=BG)
+        self.onboarding_targets = ()
+
+    def onboarding_previous(self):
+        if self.onboarding_step > 0:
+            self.onboarding_step -= 1
+            self._render_onboarding()
+
+    def onboarding_forward(self):
+        if self.onboarding_step + 1 < len(self.ONBOARDING_STEPS):
+            self.onboarding_step += 1
+            self._render_onboarding()
+        else:
+            self.finish_onboarding()
+
+    def finish_onboarding(self):
+        self.onboarding_visible = False
+        self.onboarding.pack_forget()
+        self._clear_onboarding_hint()
+        mark_onboarding_seen()
+
+    def _guided_button(self, parent, text, command, primary=False):
+        # Native Windows buttons may ignore Tk's focus border. Colour the gutter instead.
+        frame = tk.Frame(parent, bg=BG, padx=3, pady=3)
+        frame.pack(fill='x', pady=(1,0))
+        button = self.button(frame, text, command, primary)
+        button.pack(pady=0)
+        return button
 
     @staticmethod
     def label(parent, text, size=14, fg=MUTED, bold=False):
@@ -466,6 +589,9 @@ class Cockpit:
         self.restore_btn.config(state='disabled' if busy else 'normal',
                                 cursor='arrow' if busy else 'hand2')
         self.update_preset_status()
+        self.camera_ready = self.has_center = False
+        if self.onboarding_visible:
+            self._render_onboarding()
 
     def update_preset_status(self):
         camera_id = (self.active_camera if self.running and self.active_camera
@@ -551,6 +677,26 @@ class Cockpit:
         self.headview_btn.config(state='normal', cursor='hand2')
         self.update_preset_status()
 
+    def open_opentrack_guide(self):
+        """Open or raise the on-demand illustrated setup guide."""
+        if self.closing:
+            return None
+        window = self.guide_window
+        if window is not None:
+            try:
+                if not window.closed and window.winfo_exists():
+                    window.lift()
+                    return window
+            except tk.TclError:
+                pass
+        try:
+            window = GuideWindow(self.root, ROOT / 'assets' / 'opentrack', help_path())
+        except Exception as exc:
+            self.note.config(text=f'无法打开 opentrack 图解：{exc}')
+            return None
+        self.guide_window = window
+        return window
+
     def open_headview(self):
         """Open or raise the passive follow cabin; tracking stays in this window."""
         if self.closing:
@@ -566,6 +712,7 @@ class Cockpit:
                     except tk.TclError:
                         pass
                     self.headview_active = True
+                    self._onboarding_completed(2)
                     return window
             except tk.TclError:
                 pass
@@ -582,6 +729,7 @@ class Cockpit:
         self.headview_window = window
         self.headview_active = True
         self.note.config(text='头瞄测试已打开：模拟座舱随动显示，可最大化；关闭窗口不影响飞行。')
+        self._onboarding_completed(2)
         return window
 
     def headview_closed(self):
@@ -702,6 +850,9 @@ class Cockpit:
         self.rate.config(text='— FPS    ·    尚未发送')
         self.angles.config(text='偏航  —       俯仰  —')
         self._set_state('相机预热中…')
+        self.camera_ready = self.has_center = False
+        if self.onboarding_visible:
+            self._render_onboarding()
         self.update_preset_status()
         note = self._switch_prompt() if self.recenter_prompt else '正在加载 OpenSeeFace · CPU。飞行模式不录制视频。'
         self.note.config(text=(save_note + '  ' + note) if save_note else note)
@@ -845,6 +996,11 @@ class Cockpit:
                     if self.active_camera not in (None, 'ps3eye') and isinstance(payload, str) and payload:
                         self.show_stream(self.active_camera, payload)
                     if name == 'ready':
+                        if self.cancel is not None and self.cancel.is_set():
+                            continue
+                        if not self.camera_ready:
+                            self.camera_ready = True
+                            self._onboarding_completed(0)
                         if self.recenter_prompt:
                             self.note.config(text=self._switch_prompt())
                         else:
@@ -853,6 +1009,10 @@ class Cockpit:
                     if self.cancel is not None and self.cancel.is_set():
                         continue
                     state, (ready, paused, notice), fps, packets, value = payload
+                    # Only the first successful calibration is a new action, not every status tick.
+                    if ready and not self.has_center and not notice:
+                        self.has_center = True
+                        self._onboarding_completed(1)
                     self._set_state(state)
                     self.fps = float(fps)
                     self._camera_update = perf_counter()
@@ -895,7 +1055,9 @@ class Cockpit:
 def main():
     ctypes.windll.user32.SetProcessDPIAware()
     window = tk.Tk()
-    Cockpit(window)
+    ui = Cockpit(window)
+    if should_show_onboarding():
+        ui.show_onboarding()
     window.mainloop()
 
 

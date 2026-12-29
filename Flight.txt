@@ -1,7 +1,7 @@
 ﻿FoxSight · 狐瞳  |  DCS 飞行速查
 
 第一次安装（便携版，推荐）
-  FoxSight v0.3.0 包含个性化校准、实时面捕与角度图，以及与发送姿态同步的测试座舱。
+  FoxSight v0.3.1 新增可重看的新手引导和离线 opentrack 设置图解。
   完整解压 Windows x64 便携 ZIP 到可写目录，双击 FoxSight.exe。
   只想试视角？选好相机，直接点“头瞄测试”，不必先开启飞行跟踪。
   Windows x64 只打包飞行版；无需 Python、Setup.cmd 或下载模型。
@@ -9,6 +9,12 @@
   helper（ps3eye-subprocess.exe + libusb-1.0.dll）。普通内置/USB 相机不需要 helper。
   详细使用说明：https://github.com/XeonStin/FoxSight#readme
   opentrack 下载：https://github.com/opentrack/opentrack/releases
+
+新手引导
+  首次使用会自动展开，点右上角“新手引导”可重看。按黄色框提示操作，预热成功、
+  首次校准成功、打开头瞄测试窗后自动翻页。可手动翻页、跳过或完成，不会中断跟踪。
+  个性化校准可选：在待机时点右侧“个性化校准 / 预设…”。
+  需要连接游戏时，点“打开 opentrack 设置图解”，按七张截图操作。只看本地预览可跳过。
 
 选择相机
   内置/USB 相机：在 FoxSight.exe 的摄像头下拉框选择，插拔后点“刷新”。列表按名称
@@ -40,19 +46,15 @@
      座舱即可释放显示资源。线性预览只沿用 DCS-FoxSight.ini 的端点，游戏仍按 opentrack
      配置映射。预览延迟不等于 DCS 端到端延迟。
 
-连接 opentrack
-  1. 在 opentrack 配置菜单打开配置目录（通常是“文档\opentrack-2.3”）。
-     将项目自带的 DCS-FoxSight.ini 复制进去。不要替换同名个人配置。
-     如未显示，请重启 opentrack，再选 DCS-FoxSight.ini。已有可用 UDP 配置也可以继续用。
-  2. Input 选 UDP over network，端口 4242；Output 选 freetrack 2.0 Enhanced；
-     Filter 选 None 或留空。点击 Start。不要在 opentrack 中同时打开摄像头。
-  3. 双击 FoxSight.exe（源码为 Flight.cmd），选择相机并点“开启摄像头”。预热后
-     正视屏幕，按 Ctrl+Alt+F8，静止约 2 秒。显示“跟踪中”后才开始发送。每次开启都
-     需要首次校准。
-  4. 查看 opentrack 的 Raw tracker data 和 Game data。向右转头应为正偏航，低头应为
-     正俯仰。位置和滚转恒零。方向相反时先停止 FoxSight，再只反转对应的轴。
-  5. 保持跟踪，进入 DCS 座舱。先在地面检查方向和幅度。最小化 FoxSight 可关闭预览
-     绘制，跟踪和输出继续运行。飞行时不用开启 Start.cmd 实验室。
+连接 opentrack（图解见 GitHub README「opentrack 设置图解」）
+  1. 先让 FoxSight 开启相机并显示“跟踪中”，再设置 opentrack。配置菜单点“打开配置目录”，
+     复制项目自带的 DCS-FoxSight.ini；不要覆盖同名个人配置。未显示时重启 opentrack。
+  2. 配置文件选 DCS-FoxSight.ini。Input 选 UDP over network，端口 4242，附加旋转全为 0；
+     Output 选 freetrack 2.0 Enhanced，Filter 选 None 或留空。不要在 opentrack 中开相机。
+  3. 点 Start。转头确认 Raw tracker data 和 Game data 随头部变化；静止截图的零值不代表已连接。
+     右转偏航应为正、低头俯仰应为正，位置与滚转为 0。反向时先停止 FoxSight，再只反转对应轴。
+  4. 保持跟踪，先在 DCS 地面检查方向和幅度。最小化 FoxSight 可关闭预览绘制，跟踪和输出继续。
+     飞行时不用开启 Start.cmd 实验室。
 
 飞行中
   Ctrl+Alt+F8   60 FPS 时回中约 0.45 秒，低帧率会相应延长；失败保留原零位，

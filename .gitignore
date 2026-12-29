@@ -15,6 +15,7 @@ dist/
 # Personal capture, motion data and settings
 sessions/
 flight-settings.json
+onboarding.json
 personal-presets.json
 *.foxsight.json
 *.ini

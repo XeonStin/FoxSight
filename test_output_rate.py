@@ -110,6 +110,8 @@ def make_window():
     window.fps = 0.0
     window.state_text = '待机'
     window.recenter_prompt = False
+    window.camera_ready = window.has_center = False
+    window.onboarding_visible = False
     window._preset_camera = None
     window._preset_profile = None
     window._preset_enabled = False

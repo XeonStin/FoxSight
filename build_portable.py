@@ -10,7 +10,7 @@ a fresh ``build/dist-<version>*/FoxSight``, prunes development/lab-only payload,
 documents and third-party licenses, verifies the frozen package with
 ``FoxSight.exe --self-test`` (no camera stream, no UDP socket), and writes::
 
-    dist/FoxSight-v0.3.0-Windows-x64.zip
+    dist/FoxSight-v0.3.1-Windows-x64.zip
 
 All intermediate files stay under ``build/``. The project ``.venv``, ``sessions``
 and user settings are never touched.
@@ -32,7 +32,7 @@ VENV = BUILD / "venv"
 VPY = VENV / "Scripts" / "python.exe"
 REQUIREMENTS = PROJECT / "requirements-build.txt"
 SPEC = BUILD / "FoxSight.spec"
-VERSION = "0.3.0"
+VERSION = "0.3.1"
 # A previous unpacked build may be in use. Never clean a runnable directory.
 DIST_ROOT = BUILD / f"dist-{VERSION}"
 for attempt in range(2, 10000):
@@ -49,6 +49,15 @@ MODEL_FILES = (
     ("detector/yunet/face.onnx", "8f2383e4dd3cfbb4553ea8718107fc0423210dc964f9f4280604804ed2552fa4"),
     ("models/osf_lm_model1/lm_model1_opt.onnx", "5bec42b298a24142cdb249a7256d65bc3fc0fbc673fa1752a64f4d7164719c9f"),
 )
+OPENTRACK_GUIDE_IMAGES = (
+    "01-folder.png",
+    "02-profile.png",
+    "03-input.png",
+    "04-port.png",
+    "05-output.png",
+    "06-start.png",
+    "07-check.png",
+)
 
 SPEC_TEXT = r'''# -*- mode: python ; coding: utf-8 -*-
 import os
@@ -60,6 +69,13 @@ PROJECT = Path(os.environ["FOXSIGHT_PROJECT_ROOT"]).resolve()
 
 datas = [
     (str(PROJECT / "assets" / "valley.jpg"), "assets"),
+    (str(PROJECT / "assets" / "opentrack" / "01-folder.png"), "assets/opentrack"),
+    (str(PROJECT / "assets" / "opentrack" / "02-profile.png"), "assets/opentrack"),
+    (str(PROJECT / "assets" / "opentrack" / "03-input.png"), "assets/opentrack"),
+    (str(PROJECT / "assets" / "opentrack" / "04-port.png"), "assets/opentrack"),
+    (str(PROJECT / "assets" / "opentrack" / "05-output.png"), "assets/opentrack"),
+    (str(PROJECT / "assets" / "opentrack" / "06-start.png"), "assets/opentrack"),
+    (str(PROJECT / "assets" / "opentrack" / "07-check.png"), "assets/opentrack"),
     (str(PROJECT / "detector" / "yunet" / "face.onnx"), "detector/yunet"),
     (str(PROJECT / "models" / "osf_lm_model1" / "lm_model1_opt.onnx"), "models/osf_lm_model1"),
 ]
@@ -266,6 +282,9 @@ def check_inputs() -> None:
         actual = sha256(path)
         if actual != expected:
             raise SystemExit(f"model checksum mismatch for {path}: {actual} != {expected}")
+    for name in OPENTRACK_GUIDE_IMAGES:
+        if not (PROJECT / "assets" / "opentrack" / name).is_file():
+            raise SystemExit(f"missing opentrack guide image: assets/opentrack/{name}")
     for name in ("assets/valley.jpg", "headview.py", "scene.py", "opentrack_profile.py",
                  "winpanorama.py", "windib.py", "wizard.py", "calibration.py", "presets.py",
                  "portable.py", "cockpit.py", "cameras.py", "flight.py", "tracking.py",
@@ -398,6 +417,16 @@ def audit_dist() -> None:
             raise SystemExit(f"missing required bundled item: {path}")
     if sha256(INTERNAL / "assets/valley.jpg") != sha256(PROJECT / "assets/valley.jpg"):
         raise SystemExit("bundled panorama checksum mismatch")
+    guide_dir = INTERNAL / "assets" / "opentrack"
+    for name in OPENTRACK_GUIDE_IMAGES:
+        bundled = guide_dir / name
+        source = PROJECT / "assets" / "opentrack" / name
+        if not bundled.is_file():
+            raise SystemExit(f"missing bundled opentrack guide image: {name}")
+        if sha256(bundled) != sha256(source):
+            raise SystemExit(f"bundled opentrack guide image checksum mismatch: {name}")
+    if sorted(path.name for path in guide_dir.iterdir()) != sorted(OPENTRACK_GUIDE_IMAGES):
+        raise SystemExit("unexpected files in bundled assets/opentrack")
     for relative, expected in MODEL_FILES:
         if sha256(INTERNAL / relative) != expected:
             raise SystemExit(f"bundled model checksum mismatch: {relative}")
