@@ -101,6 +101,50 @@ class CameraTests(unittest.TestCase):
             open_device.assert_called_once_with(2, cv.CAP_MSMF)
             self.assertNotIn(cv.CAP_PROP_EXPOSURE, dict(cap.calls))
 
+    def test_cancel_while_loading_does_not_open_camera(self):
+        stop = Event()
+        with patch('flight.Tracker', side_effect=lambda *args: stop.set()), \
+                patch('cameras.open_camera') as factory, patch('flight.socket.socket') as sock:
+            flight.fly(None, Queue(), stop, Event(), 4242, (-1, 1, 1), 'one_euro')
+            factory.assert_not_called()
+            sock.assert_not_called()
+
+    def test_cancel_during_warmup_skips_ready_but_checks_release(self):
+        stop = Event()
+        with patch('flight.Tracker'), patch('cameras.open_camera') as factory, \
+                patch('flight.socket.socket') as sock:
+            camera = factory.return_value.__enter__.return_value
+            camera.lock.side_effect = stop.set
+            flight.fly(None, Queue(), stop, Event(), 4242, (-1, 1, 1), 'one_euro')
+            factory.return_value.__exit__.assert_called_once()
+            sock.return_value.sendto.assert_not_called()
+
+    def test_handoff_requires_release_on_capture_thread(self):
+        device = cameras.Device('mock', 'mock', 0, cv.CAP_DSHOW)
+        for blocked in (True, False):
+            cap = Capture()
+            releasing, finish = Event(), Event()
+
+            def release():
+                releasing.set()
+                if blocked:
+                    finish.wait(3.)
+                else:
+                    raise OSError('driver release failed')
+
+            cap.source.put(None)
+            with patch('cv2.VideoCapture', return_value=cap), patch.object(cap, 'release', release):
+                webcam = cameras.Webcam(device)
+                try:
+                    self.assertTrue(releasing.wait(1.))
+                    with self.assertRaisesRegex(cameras.CameraError, '尚未释放' if blocked else '释放失败'):
+                        with webcam:
+                            pass
+                finally:
+                    finish.set()
+                    webcam.worker.join(1.)
+                self.assertFalse(webcam.worker.is_alive())
+
     def test_frame_rates_and_recenter(self):
         for fps in (15, 24, 30, 60):
             with self.subTest(fps=fps):

@@ -6,11 +6,11 @@ Rebuild command (from the project root, Python 3.11 x64 with Tcl/Tk)::
 
 The script creates/uses an isolated build virtual environment in ``build/venv``,
 installs ``requirements-build.txt``, runs PyInstaller in one-folder mode into
-``build/dist/FoxSight``, prunes development/lab-only payload, adds the runtime
+a fresh ``build/dist-<version>*/FoxSight``, prunes development/lab-only payload, adds the runtime
 documents and third-party licenses, verifies the frozen package with
 ``FoxSight.exe --self-test`` (no camera stream, no UDP socket), and writes::
 
-    dist/FoxSight-v0.2.0-Windows-x64.zip
+    dist/FoxSight-v0.3.0-Windows-x64.zip
 
 All intermediate files stay under ``build/``. The project ``.venv``, ``sessions``
 and user settings are never touched.
@@ -32,13 +32,18 @@ VENV = BUILD / "venv"
 VPY = VENV / "Scripts" / "python.exe"
 REQUIREMENTS = PROJECT / "requirements-build.txt"
 SPEC = BUILD / "FoxSight.spec"
-DIST_ROOT = BUILD / "dist"
+VERSION = "0.3.0"
+# A previous unpacked build may be in use. Never clean a runnable directory.
+DIST_ROOT = BUILD / f"dist-{VERSION}"
+for attempt in range(2, 10000):
+    if not DIST_ROOT.exists():
+        break
+    DIST_ROOT = BUILD / f"dist-{VERSION}-{attempt}"
 APP_DIR = DIST_ROOT / "FoxSight"
 INTERNAL = APP_DIR / "_internal"
 WORK_DIR = BUILD / "pyinstaller"
 LICENSE_STAGE = BUILD / "licenses"
-ZIP_PATH = PROJECT / "dist" / "FoxSight-v0.2.0-Windows-x64.zip"
-VERSION = "0.2.0"
+ZIP_PATH = PROJECT / "dist" / f"FoxSight-v{VERSION}-Windows-x64.zip"
 
 MODEL_FILES = (
     ("detector/yunet/face.onnx", "8f2383e4dd3cfbb4553ea8718107fc0423210dc964f9f4280604804ed2552fa4"),
@@ -54,6 +59,7 @@ from PyInstaller.utils.hooks import collect_delvewheel_libs_directory, collect_s
 PROJECT = Path(os.environ["FOXSIGHT_PROJECT_ROOT"]).resolve()
 
 datas = [
+    (str(PROJECT / "assets" / "valley.jpg"), "assets"),
     (str(PROJECT / "detector" / "yunet" / "face.onnx"), "detector/yunet"),
     (str(PROJECT / "models" / "osf_lm_model1" / "lm_model1_opt.onnx"), "models/osf_lm_model1"),
 ]
@@ -96,7 +102,7 @@ excludes = [
     # Lab, recording and test modules are shipped as source only, not in the flight package.
     "app", "recording", "benchmark", "filter_compare", "stability_compare",
     "smoke", "test_flight", "test_tracker", "test_cameras", "test_picker",
-    "opentrack_profile",
+    "test_scene", "test_headview",
     # Unused packages from the build environment and onnxruntime's optional API layers.
     "psutil", "pynvml", "nvidia_ml_py",
     "sympy", "mpmath", "coloredlogs", "humanfriendly", "pyreadline3",
@@ -166,7 +172,7 @@ NOTICE_INDEX = """FoxSight v{version} - Windows x64 flight portable package
 
 Bundled third-party components and their license texts in this directory:
 
-  FoxSight-LICENSE.txt                  FoxSight original code (MIT)
+  FoxSight-LICENSE.txt                  FoxSight original code and procedural cockpit panorama (MIT)
   YuNet-LICENSE.txt                     YuNet face detector model (MIT)
   OpenSeeFace-LICENSE.txt               OpenSeeFace lm_model1 model (BSD-2-Clause)
   opencv-python-LICENSE.txt             opencv-python wrapper/loader (MIT)
@@ -260,7 +266,9 @@ def check_inputs() -> None:
         actual = sha256(path)
         if actual != expected:
             raise SystemExit(f"model checksum mismatch for {path}: {actual} != {expected}")
-    for name in ("portable.py", "cockpit.py", "cameras.py", "flight.py", "tracking.py",
+    for name in ("assets/valley.jpg", "headview.py", "scene.py", "opentrack_profile.py",
+                 "winpanorama.py", "windib.py", "wizard.py", "calibration.py", "presets.py",
+                 "portable.py", "cockpit.py", "cameras.py", "flight.py", "tracking.py",
                  "landmarks.py", "camera.py", "camera_picker.py", "Flight.txt", "DCS-FoxSight.ini"):
         if not (PROJECT / name).is_file():
             raise SystemExit(f"missing project input: {name}")
@@ -388,6 +396,8 @@ def audit_dist() -> None:
     for path in required:
         if not path.exists():
             raise SystemExit(f"missing required bundled item: {path}")
+    if sha256(INTERNAL / "assets/valley.jpg") != sha256(PROJECT / "assets/valley.jpg"):
+        raise SystemExit("bundled panorama checksum mismatch")
     for relative, expected in MODEL_FILES:
         if sha256(INTERNAL / relative) != expected:
             raise SystemExit(f"bundled model checksum mismatch: {relative}")
@@ -407,7 +417,7 @@ def audit_dist() -> None:
 
 
 def run_self_test() -> None:
-    print("Running packaged FoxSight.exe --self-test (no camera stream, no UDP)...", flush=True)
+    print("Running packaged FoxSight.exe --self-test (no windows, camera stream or UDP)...", flush=True)
     result = subprocess.run([str(APP_DIR / "FoxSight.exe"), "--self-test"], cwd=str(APP_DIR), timeout=180)
     if result.returncode != 0:
         raise SystemExit(f"FoxSight.exe --self-test failed with exit code {result.returncode}")
@@ -427,7 +437,7 @@ def make_zip() -> None:
     digest = sha256(ZIP_PATH)
     size = ZIP_PATH.stat().st_size
     app_size = sum(p.stat().st_size for p in APP_DIR.rglob("*") if p.is_file())
-    (BUILD / "SHA256SUMS.txt").write_text(f"{digest}  {ZIP_PATH.name}\n", encoding="utf-8")
+    ZIP_PATH.with_suffix('.sha256').write_text(f"{digest}  {ZIP_PATH.name}\n", encoding="utf-8", newline='\n')
     print(f"Package: {ZIP_PATH}", flush=True)
     print(f"Unpacked size: {app_size / 1e6:.1f} MB; ZIP size: {size / 1e6:.1f} MB", flush=True)
     print(f"SHA-256: {digest}", flush=True)
@@ -439,9 +449,10 @@ def main() -> None:
     ensure_venv()
     check_environment()
     write_spec()
-    for path in (DIST_ROOT, WORK_DIR):
-        if path.exists():
-            shutil.rmtree(path)
+    DIST_ROOT.mkdir(exist_ok=False)
+    print(f"Unpacked flight app: {APP_DIR}", flush=True)
+    if WORK_DIR.exists():
+        shutil.rmtree(WORK_DIR)
     env = os.environ.copy()
     env["FOXSIGHT_PROJECT_ROOT"] = str(PROJECT)
     run(

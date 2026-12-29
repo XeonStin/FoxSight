@@ -9,7 +9,7 @@ from time import perf_counter, sleep
 
 import numpy as np
 
-from smoothing import Filters, NAMES
+from smoothing import DEFAULT_TUNING, Filters, NAMES, Tuning
 from tracking import Tracker, angles, neutral, overlay
 
 PACKET = struct.Struct('<6d')
@@ -24,11 +24,12 @@ FILTER_LABELS = {
 
 
 class Output:
-    def __init__(self, port, signs):
+    def __init__(self, port, signs, *, observer=None):
         if not 1 <= port <= 65535 or len(signs) != 3 or any(s not in (-1, 1) for s in signs):
             raise ValueError('无效的 UDP 端口或轴方向')
         self.endpoint = ('127.0.0.1', port)
         self.signs = np.array(signs)
+        self.observer = observer
         self.socket = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         self.sent = 0
 
@@ -38,6 +39,12 @@ class Output:
             raise ValueError('拒绝发送无效姿态')
         self.socket.sendto(PACKET.pack(0., 0., 0., *rotation), self.endpoint)
         self.sent += 1
+        # A passive display may copy the latest packet angles, never render on this thread.
+        if self.observer is not None:
+            try:
+                self.observer(float(rotation[0]), float(rotation[1]))
+            except Exception:
+                self.observer = None  # A failed preview must not stop flight output.
 
     def close(self):
         try:
@@ -87,8 +94,8 @@ class PoseBuffer:
 class PacedOutput:
     PERIOD = 1. / 120
 
-    def __init__(self, port, signs):
-        self.output = Output(port, signs)
+    def __init__(self, port, signs, *, observer=None):
+        self.output = Output(port, signs, observer=observer)
         self.buffer = PoseBuffer()
         self.lock = Lock()
         self.stop = Event()
@@ -207,7 +214,7 @@ class PanGuard:
 
 class MotionHold:
     """One motion gate for the viewing direction, not two independent dead zones."""
-    OPEN = np.array([.55, .72])
+    OPEN = (.55, .72)
     FLOW_SCALE = np.array([.65, .60])  # Approximate degrees per normalised pixel.
     RESTART_DISTANCE = 6.  # Normalised pixels before trusting absolute pose again.
 
@@ -216,7 +223,8 @@ class MotionHold:
         length = math.hypot(*vector)
         return vector * (radius / length) if length > radius else vector
 
-    def __init__(self, process, anchor=None, *, settle=False):
+    def __init__(self, process, anchor=None, *, settle=False, gate=1.):
+        self.threshold = np.array(MotionHold.OPEN) * gate
         self.process = process
         self.settle = settle
         self.anchor = anchor
@@ -274,7 +282,7 @@ class MotionHold:
         self.drift *= math.exp(-dt / .30)
         if motion is not None:
             flow = motion[:2]
-            step = flow / self.OPEN
+            step = flow / self.threshold
             self.travel = self.limited(self.travel + step, 2.)
             self.drift = self.limited(self.drift + step, 1.6)
             activity = max(math.hypot(*self.travel), math.hypot(*self.drift) / 1.45)
@@ -285,7 +293,7 @@ class MotionHold:
                     self.stopped = False
                     self.brake_until = -np.inf
                     self.restart_origin = self.position[:2].copy()
-                    self.restart_flow = self.drift * self.OPEN
+                    self.restart_flow = self.drift * self.threshold
             elif self.restart_origin is not None:
                 self.restart_flow += flow
                 if math.hypot(*self.restart_flow) >= self.RESTART_DISTANCE:
@@ -310,7 +318,7 @@ class MotionHold:
             residual = sample[:2] - predicted
             # Correct more slowly across the path than along it. The axis is
             # continuous and follows the face, not the screen's X or Y axis.
-            axis = self.travel * self.OPEN * self.FLOW_SCALE
+            axis = self.travel * self.threshold * self.FLOW_SCALE
             along = axis * ((axis @ residual) / (.0025 + axis @ axis))
             across = residual - along
             lag = along * math.exp(-dt * 9.) + across * math.exp(-dt * .8)
@@ -383,7 +391,8 @@ class MotionHold:
 
 class FlightPose:
     """Causal control state. Never use the camera's absolute pose as a game angle."""
-    def __init__(self, name=DEFAULT_FILTER):
+    def __init__(self, name=DEFAULT_FILTER, *, tuning=DEFAULT_TUNING):
+        self.tuning = tuning
         self.center = self.since = self.last_good = None
         self.paused = False
         self.value = np.zeros(3)
@@ -391,15 +400,17 @@ class FlightPose:
         self.set_filter(name)
 
     def set_filter(self, name, *, anchor=None):
+        tuning = self.tuning if name == 'one_euro' else DEFAULT_TUNING
         if name in NAMES:
-            bank = Filters()
+            bank = Filters(tuning)
             index = NAMES.index(name)
             self.filter = lambda t, x: bank.step(t, x)[index]
         else:
             from alternatives import make_filter
             self.filter = make_filter(name).step
         self.name = name
-        self.hold = MotionHold(self.filter, anchor, settle=name in ('ema', 'kalman', 'adapt_ab', 'band_innov'))
+        self.hold = MotionHold(self.filter, anchor, gate=tuning.gate,
+                               settle=name in ('ema', 'kalman', 'adapt_ab', 'band_innov'))
         self.recover = None
         self.resume = True
 
@@ -470,16 +481,28 @@ class FlightPose:
         return target, '跟踪中'
 
 
-def fly(ui, commands, stop, preview, port, signs, name, camera_id='ps3eye'):
-    from cameras import open_camera
-    tracker, control = Tracker('osf', 'cpu'), FlightPose(name)
-    out = PacedOutput(port, signs)
+def fly(ui, commands, stop, preview, port, signs, name, camera_id='ps3eye', tuning=DEFAULT_TUNING,
+        *, observer=None):
+    from cameras import CameraTimeoutError, open_camera
+    if stop.is_set():
+        return
+    tracker, control = Tracker('osf', 'cpu'), FlightPose(name, tuning=tuning)
+    if stop.is_set():
+        return
+    out = PacedOutput(port, signs, observer=observer)
     last_mode = None
     try:
         with open_camera(camera_id) as camera:
             if stop.is_set():
                 return
-            settings = camera.lock()
+            try:
+                settings = camera.lock()
+            except CameraTimeoutError:
+                if stop.is_set():
+                    return
+                raise
+            if stop.is_set():
+                return
             if camera_id != 'ps3eye':
                 out.buffer.set_rate(settings['fps'])
             ui.event('ready', settings['status'])
@@ -488,7 +511,14 @@ def fly(ui, commands, stop, preview, port, signs, name, camera_id='ps3eye'):
             fps = 0.
             timer = perf_counter()
             while not stop.is_set():
-                gray = camera.read(timeout=1.)
+                try:
+                    gray = camera.read(timeout=1.)
+                except CameraTimeoutError:
+                    if stop.is_set():
+                        break
+                    raise
+                if stop.is_set():
+                    break
                 t = camera.frame_time if camera_id != 'ps3eye' else perf_counter()
                 while True:
                     try:
@@ -499,6 +529,9 @@ def fly(ui, commands, stop, preview, port, signs, name, camera_id='ps3eye'):
                         control.calibrate(t)
                     elif cmd == 'pause':
                         control.toggle()
+                    elif isinstance(cmd, Tuning):
+                        control.tuning = cmd
+                        control.set_filter('one_euro', anchor=control.value)
                     elif cmd in FILTER_LABELS:
                         control.set_filter(cmd, anchor=control.value)
                 pose = None if control.paused else tracker.update(gray, t)

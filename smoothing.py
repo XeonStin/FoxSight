@@ -1,12 +1,26 @@
 """Three causal rotation filters, all driven by capture times, not replay speed."""
+from dataclasses import dataclass
 import math
 import numpy as np
 
 NAMES = ('raw', 'ema', 'one_euro', 'kalman')
 
 
+@dataclass(frozen=True)
+class Tuning:
+    """One Euro parameters; gate scales both axes of the flight motion threshold."""
+    min_cutoff: float = .55
+    beta: float = .10
+    gate: float = 1.
+
+
+# v0.2.0 flight preset. Never populate these defaults from a settings file.
+DEFAULT_TUNING = Tuning()
+
+
 class Filters:
-    def __init__(self):
+    def __init__(self, tuning=DEFAULT_TUNING):
+        self.tuning = tuning
         self.last = None
 
     def step(self, t, x):
@@ -35,7 +49,7 @@ class Filters:
         target = mean + motion * (x - mean)
         # Soft speed knee plus a bounded boost for deliberate turns and nods.
         # No positional dead zone: even slow sub-degree turns still converge.
-        cutoff = .55 + .10 * speed**2 / (speed + 20.) + 5. * motion**2
+        cutoff = self.tuning.min_cutoff + self.tuning.beta * speed**2 / (speed + 20.) + 5. * motion**2
         b = 2 * math.pi * cutoff * dt
         self.euro = (self.euro + b * target) / (1 + b)
 

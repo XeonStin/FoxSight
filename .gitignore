@@ -15,6 +15,8 @@ dist/
 # Personal capture, motion data and settings
 sessions/
 flight-settings.json
+personal-presets.json
+*.foxsight.json
 *.ini
 !DCS-FoxSight.ini
 *.avi

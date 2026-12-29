@@ -80,6 +80,7 @@ class Webcam:
         self.condition = Condition()
         self.closed = False
         self.latest = self.error = self.frame_time = None
+        self.release_error = None
         self.times = deque(maxlen=45)
         self.size = (0, 0)
         self.worker = Thread(target=self._capture, name='webcam', daemon=True)
@@ -88,6 +89,8 @@ class Webcam:
     def _capture(self):
         cap = None
         try:
+            if self.closed:
+                return
             cap = cv.VideoCapture(self.device.index, self.device.backend)
             if not cap.isOpened():
                 raise CameraError('无法打开摄像头。请检查 Windows 相机隐私权限、设备占用或换用另一种采集方式。')
@@ -113,7 +116,10 @@ class Webcam:
                 self.condition.notify_all()
         finally:
             if cap is not None:
-                cap.release()
+                try:
+                    cap.release()
+                except Exception as exc:
+                    self.release_error = exc
 
     def read(self, timeout=2.):
         with self.condition:
@@ -163,3 +169,8 @@ class Webcam:
 
     def __exit__(self, *args):
         self.close()
+        # The flight session may immediately hand off to another capture backend.
+        if self.worker.is_alive():
+            raise CameraError('摄像头驱动尚未释放，请稍后重试。')
+        if self.release_error is not None:
+            raise CameraError('摄像头释放失败，请检查设备。') from self.release_error
